@@ -17,7 +17,12 @@ _TOKEN_RE = re.compile(r"[آ-یa-z0-9]{3,}", re.IGNORECASE)
 
 
 def distinctive_tokens(name: str) -> set[str]:
-    return {t for t in _TOKEN_RE.findall(name or "") if t not in _STOPWORDS}
+    tokens = {t for t in _TOKEN_RE.findall(name or "") if t not in _STOPWORDS}
+    # Common Persian nisba/adjectival suffixes can be attached to a proper name.
+    # Retain this high-signal suffix as a dependency hint (not an identity claim).
+    if any(token.endswith("رضوی") for token in tokens):
+        tokens.add("رضوی")
+    return tokens
 
 
 def _witness_components(evidence: list[dict]) -> list[list[dict]]:
