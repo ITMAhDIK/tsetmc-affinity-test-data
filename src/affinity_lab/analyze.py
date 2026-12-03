@@ -128,12 +128,21 @@ def _edge_record(edge, scale: float, classification: dict[str, dict], family_mem
     classes_b = [classification[s] for s in members_b if s in classification]
     a = classes_a[0] if classes_a else {}
     b = classes_b[0] if classes_b else {}
+    is_legal_name_candidate = bool(edge.witnesses) and all(w.id_scheme == "legal_name_exact" for w in edge.witnesses)
     return {
+        "evidence_type": "exact_legal_name_candidate" if is_legal_name_candidate else "verified_share_id",
         "instrument_a": edge.instrument_a,
         "instrument_b": edge.instrument_b,
         "instrument_a_members": members_a,
         "instrument_b_members": members_b,
-        "independent_holder_count": len(edge.witnesses),
+        "witness_count": len(edge.witnesses),
+        "independent_holder_count": None if is_legal_name_candidate else len(edge.witnesses),
+        "distinct_exact_legal_name_count": len(edge.witnesses) if is_legal_name_candidate else None,
+        "legal_name_evidence": [
+            {"normalized_name": w.investor_id, "overlap_days": w.overlap_count,
+             "first_date": w.first_date.isoformat(), "last_date": w.last_date.isoformat()}
+            for w in edge.witnesses
+        ] if is_legal_name_candidate else [],
         "raw_score": edge.raw_score,
         "score_0_100": round(score_0_100(edge.raw_score, scale), 4),
         "temporal_overlap_days": sum(w.overlap_count for w in edge.witnesses),
@@ -159,6 +168,10 @@ def _summarize_edges(edges, scale, classification, family_members, top_n):
     cross_family = records
     return {
         "candidate_pair_count": len(records),
+        "pair_count_by_min_witness_count": {
+            str(minimum): sum(len(edge.witnesses) >= minimum for edge in edges)
+            for minimum in (1, 2, 3, 4, 5)
+        },
         "possible_same_family_pair_count": len(same_family),
         "cross_family_pair_count": len(cross_family),
         "unclassified_pair_count": sum(not x["classification_a"] or not x["classification_b"] for x in records),

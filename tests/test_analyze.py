@@ -1,6 +1,7 @@
 from datetime import date
 
-from affinity_lab.analyze import build_family_map, percentile, _symbol_root
+from affinity_lab.analyze import build_family_map, percentile, _symbol_root, _edge_record
+from affinity_lab.core import Edge, Witness
 
 
 def test_percentile_interpolates_and_handles_empty():
@@ -25,3 +26,14 @@ def test_family_map_collapses_suffix_variants_and_same_isin():
     assert family_map["AAA"] == family_map["AAA3"]
     assert family_map["BBB"] == family_map["CCC"]
     assert len(members) == 2
+
+
+def test_legal_name_evidence_is_not_mislabeled_as_verified_holders():
+    d = date(2026, 1, 1)
+    witness = Witness("company normalized name", d, d, "medium", "legal_name_exact", 3)
+    edge = Edge("AAA", "BBB", (witness,), 0.5, 15.0)
+    record = _edge_record(edge, 3.0, {}, {"AAA": ["AAA"], "BBB": ["BBB"]})
+    assert record["evidence_type"] == "exact_legal_name_candidate"
+    assert record["independent_holder_count"] is None
+    assert record["distinct_exact_legal_name_count"] == 1
+    assert record["legal_name_evidence"][0]["normalized_name"] == "company normalized name"
