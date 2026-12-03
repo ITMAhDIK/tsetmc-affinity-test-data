@@ -5,6 +5,8 @@ import json
 import math
 import re
 from pathlib import Path
+from dataclasses import replace
+from collections import defaultdict
 
 from openpyxl import load_workbook
 
@@ -25,6 +27,60 @@ def percentile(values: list[float], q: float) -> float:
 
 def _symbol_root(symbol: str) -> str:
     return re.sub(r"\d+$", "", symbol.strip())
+
+
+
+
+def build_family_map(symbols: set[str], classification: dict[str, dict]) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Collapse instrument variants using symbol root, ISIN, or exact full title."""
+    parent = {symbol: symbol for symbol in symbols}
+
+    def find(symbol):
+        while parent[symbol] != symbol:
+            parent[symbol] = parent[parent[symbol]]
+            symbol = parent[symbol]
+        return symbol
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+
+    def join_buckets(buckets):
+        for members in buckets.values():
+            if len(members) > 1:
+                first = members[0]
+                for other in members[1:]:
+                    union(first, other)
+
+    roots = defaultdict(list)
+    isins = defaultdict(list)
+    titles = defaultdict(list)
+    for symbol in sorted(symbols):
+        root = _symbol_root(symbol)
+        if root:
+            roots[root].append(symbol)
+        meta = classification.get(symbol, {})
+        if meta.get("isin"):
+            isins[meta["isin"]].append(symbol)
+        if meta.get("title"):
+            titles[meta["title"]].append(symbol)
+    join_buckets(roots)
+    join_buckets(isins)
+    join_buckets(titles)
+
+    groups = defaultdict(list)
+    for symbol in symbols:
+        groups[find(symbol)].append(symbol)
+    family_map, family_members = {}, {}
+    for members in groups.values():
+        members = sorted(members)
+        root_names = sorted({_symbol_root(s) for s in members if _symbol_root(s)})
+        family_id = root_names[0] if root_names else members[0]
+        family_members[family_id] = members
+        for symbol in members:
+            family_map[symbol] = family_id
+    return family_map, family_members
 
 
 def load_classification(root: Path) -> dict[str, dict]:
@@ -65,16 +121,18 @@ def load_classification(root: Path) -> dict[str, dict]:
     return result
 
 
-def _edge_record(edge, scale: float, classification: dict[str, dict]) -> dict:
-    a = classification.get(edge.instrument_a, {})
-    b = classification.get(edge.instrument_b, {})
-    same_symbol_root = _symbol_root(edge.instrument_a) == _symbol_root(edge.instrument_b)
-    same_isin = bool(a.get("isin") and a.get("isin") == b.get("isin"))
-    same_title = bool(a.get("title") and a.get("title") == b.get("title"))
-    possible_same_family = same_symbol_root or same_isin or same_title
+def _edge_record(edge, scale: float, classification: dict[str, dict], family_members: dict[str, list[str]]) -> dict:
+    members_a = family_members.get(edge.instrument_a, [edge.instrument_a])
+    members_b = family_members.get(edge.instrument_b, [edge.instrument_b])
+    classes_a = [classification[s] for s in members_a if s in classification]
+    classes_b = [classification[s] for s in members_b if s in classification]
+    a = classes_a[0] if classes_a else {}
+    b = classes_b[0] if classes_b else {}
     return {
         "instrument_a": edge.instrument_a,
         "instrument_b": edge.instrument_b,
+        "instrument_a_members": members_a,
+        "instrument_b_members": members_b,
         "independent_holder_count": len(edge.witnesses),
         "raw_score": edge.raw_score,
         "score_0_100": round(score_0_100(edge.raw_score, scale), 4),
@@ -83,20 +141,22 @@ def _edge_record(edge, scale: float, classification: dict[str, dict]) -> dict:
         "last_evidence_date": max((w.last_date for w in edge.witnesses), default=None).isoformat() if edge.witnesses else None,
         "high_confidence_holders": sum(w.confidence == "high" for w in edge.witnesses),
         "medium_confidence_holders": sum(w.confidence == "medium" for w in edge.witnesses),
-        "possible_same_instrument_family": possible_same_family,
-        "same_symbol_root": same_symbol_root,
-        "same_isin": same_isin,
-        "same_instrument_title": same_title,
+        "possible_same_instrument_family": False,
+        "same_symbol_root": False,
+        "same_isin": False,
+        "same_instrument_title": False,
         "classification_a": a,
         "classification_b": b,
+        "classifications_a": classes_a,
+        "classifications_b": classes_b,
     }
 
 
-def _summarize_edges(edges, scale, classification, top_n):
-    records = [_edge_record(edge, scale, classification) for edge in edges]
+def _summarize_edges(edges, scale, classification, family_members, top_n):
+    records = [_edge_record(edge, scale, classification, family_members) for edge in edges]
     records.sort(key=lambda x: (x["raw_score"], x["temporal_overlap_days"], x["instrument_a"], x["instrument_b"]), reverse=True)
     same_family = [x for x in records if x["possible_same_instrument_family"]]
-    cross_family = [x for x in records if not x["possible_same_instrument_family"]]
+    cross_family = records
     return {
         "candidate_pair_count": len(records),
         "possible_same_family_pair_count": len(same_family),
@@ -117,6 +177,9 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
     distinct_legal_names = {o.investor_id for o in legal_observations}
     instruments = {o.instrument_id for o in observations}
     classification = load_classification(root)
+    family_map, family_members = build_family_map(instruments, classification)
+    observations = [replace(o, instrument_id=family_map.get(o.instrument_id, o.instrument_id)) for o in observations]
+    legal_observations = [replace(o, instrument_id=family_map.get(o.instrument_id, o.instrument_id)) for o in legal_observations]
 
     stable_networks = {}
     stable_scores = []
@@ -134,13 +197,13 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
     stable_scale = max(3.0, stable_p90 / math.log(10)) if stable_p90 else 3.0
     legal_p90 = percentile(legal_scores, 0.90)
     legal_scale = max(3.0, legal_p90 / math.log(10)) if legal_p90 else 3.0
-    legal_summary = _summarize_edges(legal_edges, legal_scale, classification, top_n)
+    legal_summary = _summarize_edges(legal_edges, legal_scale, classification, family_members, top_n)
 
     window_results = []
     for window in windows:
         stable_edges = stable_networks[window]
         stable_raw = [edge.raw_score for edge in stable_edges]
-        stable_summary = _summarize_edges(stable_edges, stable_scale, classification, top_n)
+        stable_summary = _summarize_edges(stable_edges, stable_scale, classification, family_members, top_n)
         window_results.append({
             "window_days": window,
             "verified_share_id_network": {
@@ -164,6 +227,8 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
         "eligible_legal_name_observation_count": len(legal_observations),
         "distinct_exact_legal_names": len(distinct_legal_names),
         "distinct_instrument_count": len(instruments),
+        "distinct_instrument_family_count": len(family_members),
+        "instrument_families": family_members,
         "classified_instrument_count": len(classification),
         "allowed_id_schemes": ["share_id"],
         "exact_legal_name_same_day_candidates": {
@@ -202,7 +267,7 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
             "Each independent identity contributes at most one vote per instrument pair.",
             "Repeated overlapping observations are reported as persistence, not additional independent holders.",
             "Exact legal-name matches are a separate medium-confidence, same-day candidate layer and are never merged into verified IDs.",
-            "Possible same-family pairs are flagged using symbol roots, ISIN, and exact instrument titles; this is a screening heuristic, not a legal issuer mapping.",
+            "Instrument variants are collapsed into families using symbol roots, ISIN, or exact full instrument titles before candidate generation; this is a screening heuristic, not a legal issuer mapping.",
             "Only TSETMC-published major holders are covered; this is not the complete shareholder register.",
         ],
         "windows": window_results,
@@ -231,6 +296,7 @@ def main() -> None:
         "eligible_legal_name_observation_count": report["eligible_legal_name_observation_count"],
         "distinct_exact_legal_names": report["distinct_exact_legal_names"],
         "distinct_instrument_count": report["distinct_instrument_count"],
+        "distinct_instrument_family_count": report["distinct_instrument_family_count"],
         "classified_instrument_count": report["classified_instrument_count"],
         "windows": [{
             "window_days": x["window_days"],
