@@ -118,29 +118,29 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
     instruments = {o.instrument_id for o in observations}
     classification = load_classification(root)
 
-    stable_networks, legal_networks = {}, {}
-    stable_scores, legal_scores = [], []
+    stable_networks = {}
+    stable_scores = []
     for window in windows:
         stable_edges = build_network(observations, window_days=window)
-        legal_edges = build_network(legal_observations, window_days=window)
         stable_networks[window] = stable_edges
-        legal_networks[window] = legal_edges
         stable_scores.extend(edge.raw_score for edge in stable_edges)
-        legal_scores.extend(edge.raw_score for edge in legal_edges)
 
+    # Exact legal-name matching is deliberately same-day only. Name evidence
+    # is weaker than a verified ID, so wider temporal joins would add noise and
+    # unnecessary combinatorial work.
+    legal_edges = build_network(legal_observations, window_days=0)
+    legal_scores = [edge.raw_score for edge in legal_edges]
     stable_p90 = percentile(stable_scores, 0.90)
     stable_scale = max(3.0, stable_p90 / math.log(10)) if stable_p90 else 3.0
     legal_p90 = percentile(legal_scores, 0.90)
     legal_scale = max(3.0, legal_p90 / math.log(10)) if legal_p90 else 3.0
+    legal_summary = _summarize_edges(legal_edges, legal_scale, classification, top_n)
 
     window_results = []
     for window in windows:
         stable_edges = stable_networks[window]
-        legal_edges = legal_networks[window]
         stable_raw = [edge.raw_score for edge in stable_edges]
-        legal_raw = [edge.raw_score for edge in legal_edges]
         stable_summary = _summarize_edges(stable_edges, stable_scale, classification, top_n)
-        legal_summary = _summarize_edges(legal_edges, legal_scale, classification, top_n)
         window_results.append({
             "window_days": window,
             "verified_share_id_network": {
@@ -155,18 +155,6 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
                     "max": max(stable_raw) if stable_raw else 0,
                 },
             },
-            "exact_legal_name_candidates": {
-                **legal_summary,
-                "raw_score_distribution": {
-                    "min": min(legal_raw) if legal_raw else 0,
-                    "p50": percentile(legal_raw, 0.50),
-                    "p75": percentile(legal_raw, 0.75),
-                    "p90": percentile(legal_raw, 0.90),
-                    "p95": percentile(legal_raw, 0.95),
-                    "p99": percentile(legal_raw, 0.99),
-                    "max": max(legal_raw) if legal_raw else 0,
-                },
-            },
         })
 
     return {
@@ -178,6 +166,19 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
         "distinct_instrument_count": len(instruments),
         "classified_instrument_count": len(classification),
         "allowed_id_schemes": ["share_id"],
+        "exact_legal_name_same_day_candidates": {
+            **legal_summary,
+            "window_days": 0,
+            "raw_score_distribution": {
+                "min": min(legal_scores) if legal_scores else 0,
+                "p50": percentile(legal_scores, 0.50),
+                "p75": percentile(legal_scores, 0.75),
+                "p90": percentile(legal_scores, 0.90),
+                "p95": percentile(legal_scores, 0.95),
+                "p99": percentile(legal_scores, 0.99),
+                "max": max(legal_scores) if legal_scores else 0,
+            },
+        },
         "score_calibration": {
             "verified_share_id": {
                 "method": "100 * (1 - exp(-raw_score / scale))",
@@ -186,12 +187,12 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
                 "floor_scale": 3.0,
                 "interpretation": "Display normalization only; not a probability or causal measure.",
             },
-            "exact_legal_name_candidates": {
+            "exact_legal_name_same_day_candidates": {
                 "method": "100 * (1 - exp(-raw_score / scale))",
                 "scale": legal_scale,
                 "pooled_raw_score_p90": legal_p90,
                 "floor_scale": 3.0,
-                "interpretation": "Unverified candidate evidence; not a confirmed identity or probability.",
+                "interpretation": "Unverified same-day candidate evidence; not a confirmed identity or probability.",
             },
         },
         "methodology": [
@@ -200,7 +201,7 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
             "Identity key is (id_scheme, shareholder_id).",
             "Each independent identity contributes at most one vote per instrument pair.",
             "Repeated overlapping observations are reported as persistence, not additional independent holders.",
-            "Exact legal-name matches are a separate medium-confidence candidate layer and are never merged into verified IDs.",
+            "Exact legal-name matches are a separate medium-confidence, same-day candidate layer and are never merged into verified IDs.",
             "Possible same-family pairs are flagged using symbol roots, ISIN, and exact instrument titles; this is a screening heuristic, not a legal issuer mapping.",
             "Only TSETMC-published major holders are covered; this is not the complete shareholder register.",
         ],
@@ -235,8 +236,8 @@ def main() -> None:
             "window_days": x["window_days"],
             "verified_share_id_pairs": x["verified_share_id_network"]["candidate_pair_count"],
             "verified_cross_family_pairs": x["verified_share_id_network"]["cross_family_pair_count"],
-            "exact_legal_name_pairs": x["exact_legal_name_candidates"]["candidate_pair_count"],
-            "legal_name_cross_family_pairs": x["exact_legal_name_candidates"]["cross_family_pair_count"],
+            "exact_legal_name_pairs_same_day": report["exact_legal_name_same_day_candidates"]["candidate_pair_count"] if x["window_days"] == 0 else None,
+            "legal_name_cross_family_pairs_same_day": report["exact_legal_name_same_day_candidates"]["cross_family_pair_count"] if x["window_days"] == 0 else None,
         } for x in report["windows"]],
     }, ensure_ascii=False, indent=2))
 
