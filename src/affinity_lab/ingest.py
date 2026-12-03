@@ -120,7 +120,7 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
                 if any(v is not None for v in row):
                     header = [str(v).strip() if v is not None else "" for v in row]
                     break
-            if not header:
+            if not header or ws.title != "holdings_history":
                 continue
             detected = detect_columns(header)
             indexes = {field: header.index(column) for field, column in detected.items()}
@@ -143,7 +143,25 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
                 instrument = str(row[indexes["instrument_id"]]).strip() if "instrument_id" in indexes else path.stem
                 confidence = str(row[indexes["confidence"]]).strip().lower() if "confidence" in indexes else "high"
                 scheme = str(row[indexes["id_scheme"]]).strip() if "id_scheme" in indexes else "unknown"
+                # Rows marked not disclosed are absence records, not positive holdings.
+                status_index = next((i for i, h in enumerate(header) if normalize_header(h) == "data_availability_status"), None)
+                if status_index is not None:
+                    availability = str(row[status_index] or "").strip().lower()
+                    if availability != "observed":
+                        continue
+                shares_index = next((i for i, h in enumerate(header) if normalize_header(h) == "shares"), None)
+                if shares_index is not None:
+                    raw_shares = row[shares_index] if shares_index < len(row) else None
+                    try:
+                        if raw_shares is None or float(str(raw_shares).replace(",", "").strip()) <= 0:
+                            continue
+                    except ValueError:
+                        continue
+                identity_index = next((i for i, h in enumerate(header) if normalize_header(h) == "identity_status"), None)
+                identity_status = str(row[identity_index] or "").strip().lower() if identity_index is not None else ""
+                if identity_status == "ambiguous_not_linked":
+                    continue
                 yield {"investor_id": investor, "instrument_id": instrument, "observed_on": observed,
                        "confidence": confidence if confidence in {"high", "medium"} else "medium",
-                       "id_scheme": scheme or "unknown", "source": path.name}
+                       "id_scheme": scheme or "unknown", "identity_status": identity_status, "source": path.name}
         wb.close()

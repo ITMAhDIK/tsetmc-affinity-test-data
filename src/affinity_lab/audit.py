@@ -39,7 +39,10 @@ def audit(root: Path) -> dict:
         "id_scheme_counts": {}, "identity_status_counts": {},
         "entry_status_counts": {}, "data_availability_status_counts": {},
         "valuation_status_counts": {}, "shareholder_type_counts": {},
-        "change_type_counts": {}, "date_examples": [], "date_gregorian_examples": [],
+        "change_type_counts": {}, "identity_status_by_id_scheme": {},
+        "raw_id_scheme_counts": {}, "identity_verification_status_counts": {},
+        "reconciliation_category_counts": {}, "reconciliation_severity_counts": {},
+        "metadata_sample": [], "date_examples": [], "date_gregorian_examples": [],
     }
     investor_keys = set()
     instruments = set()
@@ -51,6 +54,12 @@ def audit(root: Path) -> dict:
     valuation_statuses = Counter()
     shareholder_types = Counter()
     change_types = Counter()
+    identity_by_scheme = Counter()
+    raw_id_schemes = Counter()
+    identity_verification = Counter()
+    reconciliation_categories = Counter()
+    reconciliation_severities = Counter()
+    metadata_sample = []
     errors = []
 
     for path in files:
@@ -72,6 +81,20 @@ def audit(root: Path) -> dict:
                         if not any(v is not None and str(v).strip() != "" for v in row):
                             continue
                         profile["nonempty_rows"] += 1
+                        if ws.title == "metadata" and path.name != "instrument_classification.xlsx" and len(metadata_sample) < 150:
+                            if len(row) >= 2 and row[0] is not None:
+                                metadata_sample.append({"file": path.name, "key": str(row[0]), "value": str(row[1]) if row[1] is not None else ""})
+                        if ws.title == "shareholders":
+                            i_status = next((i for i, h in enumerate(headers) if normalize_header(h) == "identity_verification_status"), None)
+                            if i_status is not None and i_status < len(row):
+                                value = row[i_status]
+                                identity_verification[str(value).strip() if value is not None and str(value).strip() else "MISSING"] += 1
+                        if ws.title == "reconciliation":
+                            for field, counter in (("category", reconciliation_categories), ("severity", reconciliation_severities)):
+                                i_field = next((i for i, h in enumerate(headers) if normalize_header(h) == field), None)
+                                if i_field is not None and i_field < len(row):
+                                    value = row[i_field]
+                                    counter[str(value).strip() if value is not None and str(value).strip() else "MISSING"] += 1
                         if ws.title == "holdings_history":
                             holdings["rows"] += 1
                             def val(field):
@@ -102,6 +125,10 @@ def audit(root: Path) -> dict:
                                 holdings["rows_missing_id_scheme"] += 1
                             else:
                                 id_schemes[scheme] += 1
+                            identity_status = str(direct("identity_status") or "MISSING").strip()
+                            identity_by_scheme[(scheme or "MISSING", identity_status)] += 1
+                            raw_scheme = str(direct("raw_id_scheme") or "MISSING").strip()
+                            raw_id_schemes[raw_scheme] += 1
                             if shares is None or str(shares).strip() == "":
                                 holdings["rows_missing_shares"] += 1
                             else:
@@ -151,6 +178,12 @@ def audit(root: Path) -> dict:
     holdings["valuation_status_counts"] = dict(valuation_statuses)
     holdings["shareholder_type_counts"] = dict(shareholder_types)
     holdings["change_type_counts"] = dict(change_types)
+    holdings["identity_status_by_id_scheme"] = {f"{scheme}|{status}": count for (scheme, status), count in identity_by_scheme.items()}
+    holdings["raw_id_scheme_counts"] = dict(raw_id_schemes)
+    holdings["identity_verification_status_counts"] = dict(identity_verification)
+    holdings["reconciliation_category_counts"] = dict(reconciliation_categories)
+    holdings["reconciliation_severity_counts"] = dict(reconciliation_severities)
+    holdings["metadata_sample"] = metadata_sample
     return {
         "root": str(root),
         "xlsx_count": len(files),
