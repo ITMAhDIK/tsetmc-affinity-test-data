@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 
 from .core import build_network, score_0_100
 from .ingest import load_observations, load_legal_name_observations, normalize_header
+from .validation import annotate_legal_name_candidates
 
 
 def percentile(values: list[float], q: float) -> float:
@@ -229,6 +230,8 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
     legal_p90 = percentile(legal_scores, 0.90)
     legal_scale = max(3.0, legal_p90 / math.log(10)) if legal_p90 else 3.0
     legal_summary = _summarize_edges(legal_edges, legal_scale, classification, family_members, top_n)
+    legal_records = [_edge_record(edge, legal_scale, classification, family_members) for edge in legal_edges]
+    validation_report = annotate_legal_name_candidates(legal_records, legal_observations)
 
     window_results = []
     for window in windows:
@@ -262,6 +265,7 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
         "instrument_families": family_members,
         "classified_instrument_count": len(classification),
         "allowed_id_schemes": ["share_id"],
+        "legal_name_candidate_validation": validation_report,
         "exact_legal_name_same_day_candidates": {
             **legal_summary,
             "window_days": 0,
