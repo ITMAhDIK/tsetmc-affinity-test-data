@@ -34,7 +34,7 @@ def audit(root: Path) -> dict:
         "rows_missing_market_value": 0, "rows_missing_ownership_percent_reported": 0,
         "rows_missing_ownership_percent_calculated": 0, "rows_missing_date_gregorian": 0,
         "rows_nonpositive_shares": 0, "rows_unparseable_shares": 0,
-        "distinct_investor_keys": 0, "distinct_instruments": 0,
+        "distinct_investor_keys": 0, "distinct_investors_by_id_scheme": {}, "distinct_instruments": 0,
         "duplicate_natural_key_rows": 0, "id_scheme_counts": {},
         "identity_status_counts": {}, "identity_status_by_id_scheme": {},
         "raw_id_scheme_counts": {}, "entry_status_counts": {},
@@ -154,6 +154,8 @@ def audit(root: Path) -> dict:
             errors.append({"file": path.name, "error": f"{type(exc).__name__}: {exc}"})
 
     holdings["distinct_investor_keys"] = len(investor_keys)
+    distinct_by_scheme = Counter(scheme for scheme, investor in investor_keys)
+    holdings["distinct_investors_by_id_scheme"] = dict(distinct_by_scheme)
     holdings["distinct_instruments"] = len(instruments)
     for field, counter in counters.items():
         if field == "identity_status_by_scheme":

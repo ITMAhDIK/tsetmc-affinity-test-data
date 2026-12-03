@@ -34,4 +34,16 @@ The audit records workbook count, worksheet count, detected header signatures, r
 - Leave-one-largest-witness-out robustness.
 - Raw score retained separately from the bounded 0–100 display transform.
 
-The current implementation deliberately does not infer buy/sell direction from ownership snapshots. A direction-aware model requires validated transaction/event fields in the source data. The dataset audit is the first gate for deciding whether those fields exist and how they are encoded.
+The current implementation deliberately does not infer buy/sell direction from ownership snapshots. A direction-aware model requires validated transaction/event fields in the source data.
+
+### Identity and observation safeguards
+
+- Only `holdings_history` is ingested; `reconciliation`, `shareholders`, and other worksheets are not treated as holdings.
+- Only rows with `data_availability_status=observed` and positive `shares` are eligible. A missing/not-disclosed row is absence of evidence, never a zero holding or a sale.
+- Gregorian `date_gregorian` is preferred. Ambiguous Jalali strings are never parsed as Gregorian.
+- The default network uses only `share_id`. The workbook metadata explicitly describes `ondate_share_id` as `unlinked_record_id` evidence; it is excluded from cross-instrument identity matching unless separately validated.
+- Identity is keyed by `(id_scheme, shareholder_id)`; ambiguous identities are excluded, and unlinked identities are down-weighted.
+- Each independent identity contributes at most one raw-score vote per instrument pair. Repeated overlapping snapshots are retained as a separate persistence measure, not counted as additional investors.
+- Dataset scope is only the major holders published by TSETMC, not the complete shareholder register. The disclosure threshold is not confirmed, so absence from a published list is not proof of zero ownership.
+
+A direction-aware model requires validated transaction/event fields in the source data. The dataset audit is the first gate for deciding whether those fields exist and how they are encoded.

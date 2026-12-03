@@ -108,9 +108,21 @@ def parse_observed_date(value):
     return None
 
 
-def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = None) -> Iterator[dict]:
-    """Read normalized observations; explicit column_map overrides alias detection."""
+def iter_observations(
+    paths: list[Path],
+    *,
+    column_map: dict[str, str] | None = None,
+    allowed_id_schemes: set[str] | None = None,
+) -> Iterator[dict]:
+    """Read verified positive holdings; default to the cross-instrument share_id namespace.
+
+    ondate_share_id is deliberately excluded by default: workbook metadata
+    marks it unlinked_record_id, so equality across instruments is not evidence
+    of a common investor. Pass an explicit allow-list only after independent
+    validation of another ID namespace.
+    """
     mapping = column_map or {}
+    allowed = {"share_id"} if allowed_id_schemes is None else {x.strip() for x in allowed_id_schemes}
     for path in paths:
         wb = load_workbook(path, read_only=True, data_only=True)
         for ws in wb.worksheets:
@@ -170,8 +182,8 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
 
 
 
-def load_observations(paths: list[Path]):
+def load_observations(paths: list[Path], *, allowed_id_schemes: set[str] | None = None):
     """Materialize normalized workbook rows as core Observation instances."""
     from .core import Observation
 
-    return [Observation(**row) for row in iter_observations(paths)]
+    return [Observation(**row) for row in iter_observations(paths, allowed_id_schemes=allowed_id_schemes)]

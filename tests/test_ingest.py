@@ -52,6 +52,22 @@ def test_ingestion_ignores_absence_records_and_non_holdings_sheets(tmp_path: Pat
     assert rows[0]["investor_id"] == "1"
 
 
+def test_ondate_share_id_is_excluded_by_default(tmp_path: Path):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "holdings_history"
+    ws.append(["symbol", "date", "date_gregorian", "shareholder_id", "id_scheme", "shares", "data_availability_status", "identity_status"])
+    ws.append(["ABC", "1405/09/12", "2026-12-03", "1", "share_id", 100, "observed", "inferred_exact_match"])
+    ws.append(["ABC", "1405/09/12", "2026-12-03", "1", "ondate_share_id", 100, "observed", "unlinked_record_id"])
+    path = tmp_path / "ABC.xlsx"
+    wb.save(path)
+    rows = list(iter_observations([path]))
+    assert len(rows) == 1
+    assert rows[0]["id_scheme"] == "share_id"
+    all_schemes = list(iter_observations([path], allowed_id_schemes={"share_id", "ondate_share_id"}))
+    assert len(all_schemes) == 2
+
+
 def test_unlinked_source_records_receive_medium_confidence(tmp_path: Path):
     wb = Workbook()
     ws = wb.active
