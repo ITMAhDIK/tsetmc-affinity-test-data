@@ -60,6 +60,7 @@ def annotate_legal_name_candidates(records: list[dict], observations: Iterable, 
     """
     if persistent_days < 1:
         raise ValueError("persistent_days must be positive")
+    observations = list(observations)
     instrument_universe = {o.instrument_id for o in observations}
     name_instruments: dict[str, set[str]] = defaultdict(set)
     for row in observations:
