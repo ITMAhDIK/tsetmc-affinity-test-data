@@ -138,6 +138,8 @@ def _edge_record(edge, scale: float, classification: dict[str, dict], family_mem
         "witness_count": len(edge.witnesses),
         "independent_holder_count": None if is_legal_name_candidate else len(edge.witnesses),
         "distinct_exact_legal_name_count": len(edge.witnesses) if is_legal_name_candidate else None,
+        "persistent_exact_legal_name_count": sum(w.overlap_count >= 3 for w in edge.witnesses) if is_legal_name_candidate else None,
+        "high_persistence_exact_legal_name_count": sum(w.overlap_count >= 30 for w in edge.witnesses) if is_legal_name_candidate else None,
         "legal_name_evidence": [
             {"normalized_name": w.investor_id, "overlap_days": w.overlap_count,
              "first_date": w.first_date.isoformat(), "last_date": w.last_date.isoformat()}
@@ -166,12 +168,28 @@ def _summarize_edges(edges, scale, classification, family_members, top_n):
     records.sort(key=lambda x: (x["raw_score"], x["temporal_overlap_days"], x["instrument_a"], x["instrument_b"]), reverse=True)
     same_family = [x for x in records if x["possible_same_instrument_family"]]
     cross_family = records
+    persistent = sorted(records, key=lambda x: (
+        x.get("high_persistence_exact_legal_name_count") or 0,
+        x.get("persistent_exact_legal_name_count") or 0,
+        x.get("distinct_exact_legal_name_count") or 0,
+        x["raw_score"], x["temporal_overlap_days"],
+    ), reverse=True)
     return {
         "candidate_pair_count": len(records),
         "pair_count_by_min_witness_count": {
             str(minimum): sum(len(edge.witnesses) >= minimum for edge in edges)
             for minimum in (1, 2, 3, 4, 5)
         },
+        "pair_count_by_persistent_legal_name_count": {
+            str(minimum): sum((x.get("persistent_exact_legal_name_count") or 0) >= minimum for x in records)
+            for minimum in (1, 2, 3)
+        },
+        "pair_count_by_high_persistence_legal_name_count": {
+            str(minimum): sum((x.get("high_persistence_exact_legal_name_count") or 0) >= minimum for x in records)
+            for minimum in (1, 2, 3)
+        },
+        "top_persistent_pairs": persistent[:top_n],
+        "top_pairs_with_2plus_persistent_names": [x for x in persistent if (x.get("persistent_exact_legal_name_count") or 0) >= 2][:top_n],
         "possible_same_family_pair_count": len(same_family),
         "cross_family_pair_count": len(cross_family),
         "unclassified_pair_count": sum(not x["classification_a"] or not x["classification_b"] for x in records),

@@ -30,10 +30,16 @@ def test_family_map_collapses_suffix_variants_and_same_isin():
 
 def test_legal_name_evidence_is_not_mislabeled_as_verified_holders():
     d = date(2026, 1, 1)
-    witness = Witness("company normalized name", d, d, "medium", "legal_name_exact", 3)
-    edge = Edge("AAA", "BBB", (witness,), 0.5, 15.0)
+    witnesses = (
+        Witness("company A", d, d, "medium", "legal_name_exact", 100),
+        Witness("company B", d, d, "medium", "legal_name_exact", 4),
+        Witness("company C", d, d, "medium", "legal_name_exact", 1),
+    )
+    edge = Edge("AAA", "BBB", witnesses, 1.5, 39.0)
     record = _edge_record(edge, 3.0, {}, {"AAA": ["AAA"], "BBB": ["BBB"]})
     assert record["evidence_type"] == "exact_legal_name_candidate"
     assert record["independent_holder_count"] is None
-    assert record["distinct_exact_legal_name_count"] == 1
-    assert record["legal_name_evidence"][0]["normalized_name"] == "company normalized name"
+    assert record["distinct_exact_legal_name_count"] == 3
+    assert record["persistent_exact_legal_name_count"] == 2
+    assert record["high_persistence_exact_legal_name_count"] == 1
+    assert record["legal_name_evidence"][0]["normalized_name"] == "company A"
