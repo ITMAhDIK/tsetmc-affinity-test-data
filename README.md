@@ -47,3 +47,12 @@ The current implementation deliberately does not infer buy/sell direction from o
 - Dataset scope is only the major holders published by TSETMC, not the complete shareholder register. The disclosure threshold is not confirmed, so absence from a published list is not proof of zero ownership.
 
 A direction-aware model requires validated transaction/event fields in the source data. The dataset audit is the first gate for deciding whether those fields exist and how they are encoded.
+
+
+## Run the real-data network analysis
+
+```bash
+affinity-analyze . --output output/network_analysis.json --windows 0 1 3 5 --top 100
+```
+
+The analysis compares exact-date and 1/3/5-day observation windows. It uses only verified cross-instrument `share_id` identities and reports one independent-holder vote per instrument pair, with repeated overlap days shown separately as persistence. The 0–100 score is an empirical display normalization, not a probability or proof of coordination.

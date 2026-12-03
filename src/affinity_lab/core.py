@@ -95,7 +95,9 @@ def build_network(observations: Iterable[Observation], window_days: int = 0, *,
                 confidence = "medium" if "medium" in (left.confidence, right.confidence) else "high"
                 identity = (scheme, investor_id)
                 acc = evidence[(a, b)].setdefault(identity, {"dates": set(), "confidence": "high"})
-                acc["dates"].add((first, second))
+                # Anchor each qualifying pair to its later observation day so
+                # cross-combinations inside a multi-day window do not inflate persistence.
+                acc["dates"].add(second)
                 if confidence == "medium":
                     acc["confidence"] = "medium"
 
@@ -103,10 +105,9 @@ def build_network(observations: Iterable[Observation], window_days: int = 0, *,
     for (a, b), identity_map in sorted(evidence.items()):
         witnesses = []
         for (scheme, investor_id), acc in identity_map.items():
-            date_pairs = acc["dates"]
-            all_dates = [d for pair in date_pairs for d in pair]
-            witnesses.append(Witness(investor_id, min(all_dates), max(all_dates),
-                                     acc["confidence"], scheme, len(date_pairs)))
+            overlap_dates = acc["dates"]
+            witnesses.append(Witness(investor_id, min(overlap_dates), max(overlap_dates),
+                                     acc["confidence"], scheme, len(overlap_dates)))
         witnesses = tuple(sorted(witnesses, key=lambda w: (w.id_scheme, w.investor_id)))
         raw = sum(1.0 if w.confidence == "high" else medium_weight for w in witnesses)
         edges.append(Edge(a, b, witnesses, raw, score_0_100(raw, scale)))
