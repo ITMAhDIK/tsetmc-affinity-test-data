@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install openpyxl
+      - run: python -m pip install -e .
       - run: python -m affinity_lab.audit . --output output/dataset_audit.json
       - uses: actions/upload-artifact@v4
         with:
