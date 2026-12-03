@@ -1,0 +1,37 @@
+name: Investor affinity validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -e ".[test]"
+      - run: pytest -q --cov=affinity_lab --cov-report=term-missing
+
+  dataset-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install openpyxl
+      - run: python -m affinity_lab.audit . --output output/dataset_audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: investor-affinity-dataset-audit
+          path: output/dataset_audit.json

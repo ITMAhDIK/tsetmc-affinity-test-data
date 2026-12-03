@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tsetmc-affinity-lab"
+version = "0.1.0"
+description = "Reproducible investor co-holding network validation for TSETMC historical workbooks"
+requires-python = ">=3.11"
+dependencies = ["openpyxl>=3.1.2"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0", "pytest-cov>=5.0"]
+
+[project.scripts]
+affinity-audit = "affinity_lab.audit:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
