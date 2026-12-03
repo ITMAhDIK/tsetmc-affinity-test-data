@@ -161,6 +161,8 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
                 identity_status = str(row[identity_index] or "").strip().lower() if identity_index is not None else ""
                 if identity_status == "ambiguous_not_linked":
                     continue
+                if "confidence" not in indexes and identity_status == "unlinked_record_id":
+                    confidence = "medium"
                 yield {"investor_id": investor, "instrument_id": instrument, "observed_on": observed,
                        "confidence": confidence if confidence in {"high", "medium"} else "medium",
                        "id_scheme": scheme or "unknown", "identity_status": identity_status, "source": path.name}
