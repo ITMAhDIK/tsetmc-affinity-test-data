@@ -57,15 +57,15 @@ def test_score_transform_is_monotonic_bounded_and_preserves_raw():
     assert score_0_100(3) == pytest.approx(63.2120559)
 
 
-def test_invalid_parameters_and_self_edges_are_rejected():
+def test_invalid_parameters_and_same_instrument_pairs_are_rejected_or_ignored():
     with pytest.raises(ValueError):
         score_0_100(-1)
     with pytest.raises(ValueError):
         score_0_100(1, 0)
     with pytest.raises(ValueError):
         build_network([], window_days=-1)
-    with pytest.raises(ValueError):
-        build_network([obs("H1", "A", 0), obs("H1", "A", 0)])
+    # A holder's repeated snapshots of the same instrument cannot create a self-edge.
+    assert build_network([obs("H1", "A", 0), obs("H1", "A", 0)]) == []
 
 
 def test_leave_one_largest_witness_out_is_not_stronger():
