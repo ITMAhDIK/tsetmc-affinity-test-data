@@ -175,7 +175,7 @@ def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
     legal_observations = load_legal_name_observations(paths)
     distinct_identities = {(o.id_scheme, o.investor_id) for o in observations}
     distinct_legal_names = {o.investor_id for o in legal_observations}
-    instruments = {o.instrument_id for o in observations}
+    instruments = {o.instrument_id for o in observations} | {o.instrument_id for o in legal_observations}
     classification = load_classification(root)
     family_map, family_members = build_family_map(instruments, classification)
     observations = [replace(o, instrument_id=family_map.get(o.instrument_id, o.instrument_id)) for o in observations]
