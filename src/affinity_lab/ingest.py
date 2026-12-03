@@ -195,7 +195,7 @@ def load_observations(paths: list[Path], *, allowed_id_schemes: set[str] | None 
 
 def normalize_legal_name(value: object) -> str:
     """Conservative Persian/Arabic normalization for exact legal-name candidates."""
-    raw = unicodedata.normalize("NFKC", str(value or "")).strip()
+    raw = unicodedata.normalize("NFKC", str(value or "")).replace("\u200c", " ").replace("\u200f", " ").strip()
     raw = raw.translate(str.maketrans({
         "ك": "ک", "ي": "ی", "ى": "ی", "أ": "ا", "إ": "ا", "آ": "ا",
         "ة": "ه", "ؤ": "و", "ئ": "ی", "ـ": "",
