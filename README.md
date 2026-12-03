@@ -55,4 +55,4 @@ A direction-aware model requires validated transaction/event fields in the sourc
 affinity-analyze . --output output/network_analysis.json --windows 0 1 3 5 --top 100
 ```
 
-The analysis compares exact-date and 1/3/5-day observation windows. It uses only verified cross-instrument `share_id` identities and reports one independent-holder vote per instrument pair, with repeated overlap days shown separately as persistence. The 0–100 score is an empirical display normalization, not a probability or proof of coordination.
+The analysis compares exact-date and 1/3/5-day observation windows. It uses only verified cross-instrument `share_id` identities and reports one independent-holder vote per instrument pair, with repeated overlap days shown separately as persistence. It enriches candidate edges with the instrument-classification workbook and separates possible same-family pairs (symbol-root, ISIN, or exact-title match) from cross-family candidates. The 0–100 score is an empirical display normalization, not a probability or proof of coordination.
