@@ -9,10 +9,17 @@ from openpyxl import load_workbook
 
 ALIASES = {
     "investor_id": {"investor_id", "shareholder_id", "holder_id", "شناسه سهامدار", "کد سهامدار", "کد ملی", "شناسه"},
-    "instrument_id": {"instrument_id", "ins_code", "instrument", "کد نماد", "شناسه نماد", "کد"},
+    "instrument_id": {"instrument_id", "ins_code", "instrument", "symbol", "کد نماد", "شناسه نماد", "کد"},
     "observed_on": {"date", "trade_date", "snapshot_date", "تاریخ", "تاريخ", "تاریخ گزارش"},
     "confidence": {"confidence", "اطمینان"},
+    "id_scheme": {"id_scheme", "identity_scheme", "نوع شناسه"},
+    "shares": {"shares", "share_count", "تعداد سهام"},
+    "market_value": {"market_value", "ارزش بازار"},
 }
+
+
+def normalize_header(value: object) -> str:
+    return " ".join(str(value or "").strip().lower().replace("\u200c", " ").split())
 
 
 @dataclass(frozen=True)
@@ -26,8 +33,15 @@ class WorkbookAudit:
     error: str | None = None
 
 
-def _norm(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\u200c", " ").split())
+def detect_columns(headers: tuple[str, ...] | list[str]) -> dict[str, str]:
+    normalized = {normalize_header(h): h for h in headers if h}
+    detected = {}
+    for field, aliases in ALIASES.items():
+        for alias in aliases:
+            if normalize_header(alias) in normalized:
+                detected[field] = normalized[normalize_header(alias)]
+                break
+    return detected
 
 
 def inspect_workbook(path: Path) -> list[WorkbookAudit]:
@@ -37,18 +51,21 @@ def inspect_workbook(path: Path) -> list[WorkbookAudit]:
         for ws in wb.worksheets:
             header_row = 0
             headers: tuple[str, ...] = ()
+            best_score = 0
             for idx, row in enumerate(ws.iter_rows(min_row=1, max_row=min(ws.max_row or 1, 30), values_only=True), 1):
                 values = tuple(str(v).strip() if v is not None else "" for v in row)
-                if sum(bool(v) for v in values) >= 2:
-                    header_row, headers = idx, values
+                score = len(detect_columns(values))
+                if score > best_score:
+                    header_row, headers, best_score = idx, values, score
+                if score >= 2:
                     break
-            normalized = {_norm(h): h for h in headers if h}
-            detected = {}
-            for field, aliases in ALIASES.items():
-                for alias in aliases:
-                    if _norm(alias) in normalized:
-                        detected[field] = normalized[_norm(alias)]
+            if not header_row:
+                for idx, row in enumerate(ws.iter_rows(min_row=1, max_row=min(ws.max_row or 1, 30), values_only=True), 1):
+                    values = tuple(str(v).strip() if v is not None else "" for v in row)
+                    if sum(bool(v) for v in values) >= 2:
+                        header_row, headers = idx, values
                         break
+            detected = detect_columns(headers)
             audits.append(WorkbookAudit(str(path), ws.title, header_row, headers, detected,
                                         max(0, (ws.max_row or 0) - header_row)))
         wb.close()
@@ -71,17 +88,11 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
                     break
             if not header:
                 continue
-            normalized = {_norm(h): i for i, h in enumerate(header) if h}
-            indexes = {}
-            for field, aliases in ALIASES.items():
-                requested = mapping.get(field)
-                if requested and _norm(requested) in normalized:
-                    indexes[field] = normalized[_norm(requested)]
-                    continue
-                for alias in aliases:
-                    if _norm(alias) in normalized:
-                        indexes[field] = normalized[_norm(alias)]
-                        break
+            detected = detect_columns(header)
+            indexes = {field: header.index(column) for field, column in detected.items()}
+            for field, requested in mapping.items():
+                if requested in header:
+                    indexes[field] = header.index(requested)
             required = {"investor_id", "observed_on"}
             if not required.issubset(indexes):
                 continue
