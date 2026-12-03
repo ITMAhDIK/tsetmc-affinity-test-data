@@ -167,3 +167,11 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
                        "confidence": confidence if confidence in {"high", "medium"} else "medium",
                        "id_scheme": scheme or "unknown", "identity_status": identity_status, "source": path.name}
         wb.close()
+
+
+
+def load_observations(paths: list[Path]):
+    """Materialize normalized workbook rows as core Observation instances."""
+    from .core import Observation
+
+    return [Observation(**row) for row in iter_observations(paths)]

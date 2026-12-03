@@ -15,6 +15,7 @@ class Observation:
     confidence: str = "high"
     source: str = ""
     id_scheme: str = "unknown"
+    identity_status: str = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
