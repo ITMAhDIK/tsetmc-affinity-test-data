@@ -15,7 +15,6 @@ class Observation:
     observed_on: date
     confidence: str = "high"
     source: str = ""
-    id_scheme: str = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +23,6 @@ class Witness:
     first_date: date
     second_date: date
     confidence: str
-    id_scheme: str = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,32 +58,28 @@ def build_network(
 ) -> list[Edge]:
     """Build co-holding edges from dated ownership observations.
 
-    Investor identity is the composite (id_scheme, investor_id), never the raw
-    shareholder ID alone. This prevents unrelated ID namespaces from merging.
-    This measures co-holding evidence only; it does NOT infer trades,
-    coordination, beneficial ownership, or causal relationships.
+    This measures repeated/nearby co-holding evidence only. It does NOT infer
+    trades, coordination, beneficial ownership, or causal relationships.
     """
     if window_days < 0:
         raise ValueError("window_days must be non-negative")
     if not 0 <= medium_weight <= 1:
         raise ValueError("medium_weight must be between 0 and 1")
 
-    by_investor: dict[tuple[str, str], list[Observation]] = defaultdict(list)
+    by_investor: dict[str, list[Observation]] = defaultdict(list)
     for row in observations:
         if not row.investor_id.strip() or not row.instrument_id.strip():
             continue
-        scheme = row.id_scheme.strip() or "unknown"
-        by_investor[(scheme, row.investor_id)].append(row)
+        by_investor[row.investor_id].append(row)
 
-    evidence: dict[tuple[str, str], dict[tuple[str, str, date, date], Witness]] = defaultdict(dict)
-    for (scheme, investor_id), rows in by_investor.items():
-        # Keep the strongest row when repeated imports disagree on confidence.
-        unique: dict[tuple[str, date], Observation] = {}
-        for row in rows:
-            key = (row.instrument_id, row.observed_on)
-            previous = unique.get(key)
-            if previous is None or (row.confidence == "high" and previous.confidence != "high"):
-                unique[key] = row
+    evidence: dict[tuple[str, str], dict[tuple[str, date, date], Witness]] = defaultdict(dict)
+    for investor_id, rows in by_investor.items():
+        # One observation per investor/instrument/day. Repeated source files
+        # and mirrored rows cannot multiply the same evidence.
+        unique = {
+            (r.instrument_id, r.observed_on): r
+            for r in rows
+        }
         rows = sorted(unique.values(), key=lambda r: (r.observed_on, r.instrument_id))
         for left, right in combinations(rows, 2):
             if left.instrument_id == right.instrument_id:
@@ -96,12 +90,12 @@ def build_network(
             a, b = _canonical_pair(left.instrument_id, right.instrument_id)
             d1, d2 = sorted((left.observed_on, right.observed_on))
             confidence = "medium" if "medium" in (left.confidence, right.confidence) else "high"
-            key = (scheme, investor_id, d1, d2)
-            evidence[(a, b)].setdefault(key, Witness(investor_id, d1, d2, confidence, scheme))
+            key = (investor_id, d1, d2)
+            evidence[(a, b)].setdefault(key, Witness(investor_id, d1, d2, confidence))
 
     edges: list[Edge] = []
     for (a, b), witness_map in sorted(evidence.items()):
-        witnesses = tuple(sorted(witness_map.values(), key=lambda w: (w.id_scheme, w.investor_id, w.first_date, w.second_date)))
+        witnesses = tuple(sorted(witness_map.values(), key=lambda w: (w.investor_id, w.first_date, w.second_date)))
         raw = sum(1.0 if w.confidence == "high" else medium_weight for w in witnesses)
         edges.append(Edge(a, b, witnesses, raw, score_0_100(raw, scale)))
     return edges

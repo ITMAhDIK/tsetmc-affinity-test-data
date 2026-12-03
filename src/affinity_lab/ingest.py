@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 ALIASES = {
     "investor_id": {"investor_id", "shareholder_id", "holder_id", "شناسه سهامدار", "کد سهامدار", "کد ملی", "شناسه"},
     "instrument_id": {"instrument_id", "ins_code", "instrument", "symbol", "کد نماد", "شناسه نماد", "کد"},
-    "observed_on": {"date", "trade_date", "snapshot_date", "تاریخ", "تاريخ", "تاریخ گزارش"},
+    "observed_on": {"date_gregorian", "gregorian_date", "date", "trade_date", "snapshot_date", "تاریخ", "تاريخ", "تاریخ گزارش"},
     "confidence": {"confidence", "اطمینان"},
     "id_scheme": {"id_scheme", "identity_scheme", "نوع شناسه"},
     "shares": {"shares", "share_count", "تعداد سهام"},
@@ -36,8 +36,15 @@ class WorkbookAudit:
 def detect_columns(headers: tuple[str, ...] | list[str]) -> dict[str, str]:
     normalized = {normalize_header(h): h for h in headers if h}
     detected = {}
+    preferred = {
+        "observed_on": ("date_gregorian", "gregorian_date", "date", "trade_date", "snapshot_date", "تاریخ", "تاريخ", "تاریخ گزارش"),
+        "instrument_id": ("ins_code", "symbol", "instrument_id", "instrument", "کد نماد", "شناسه نماد", "کد"),
+        "investor_id": ("shareholder_id", "investor_id", "holder_id", "شناسه سهامدار", "کد سهامدار", "کد ملی", "شناسه"),
+        "id_scheme": ("id_scheme", "identity_scheme", "نوع شناسه"),
+    }
     for field, aliases in ALIASES.items():
-        for alias in aliases:
+        ordered = preferred.get(field, tuple(sorted(aliases)))
+        for alias in ordered:
             if normalize_header(alias) in normalized:
                 detected[field] = normalized[normalize_header(alias)]
                 break
@@ -74,6 +81,33 @@ def inspect_workbook(path: Path) -> list[WorkbookAudit]:
     return audits
 
 
+def parse_observed_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        # The source contains Jalali dates as well as Gregorian companions.
+        # Only parse unambiguous Gregorian ISO-like dates; never reinterpret 13xx/14xx.
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if parsed.year >= 1600:
+                return parsed.date()
+        except ValueError:
+            pass
+        for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y-%m-%d %H:%M:%S"):
+            try:
+                parsed = datetime.strptime(raw, fmt)
+                if parsed.year >= 1600:
+                    return parsed.date()
+            except ValueError:
+                continue
+    return None
+
+
 def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = None) -> Iterator[dict]:
     """Read normalized observations; explicit column_map overrides alias detection."""
     mapping = column_map or {}
@@ -103,12 +137,8 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
                 raw_date = row[indexes["observed_on"]]
                 if not investor or raw_date is None:
                     continue
-                if isinstance(raw_date, datetime):
-                    observed = raw_date.date()
-                elif isinstance(raw_date, date):
-                    observed = raw_date
-                else:
-                    # Do not silently guess Jalali/Gregorian formats.
+                observed = parse_observed_date(raw_date)
+                if observed is None:
                     continue
                 instrument = str(row[indexes["instrument_id"]]).strip() if "instrument_id" in indexes else path.stem
                 confidence = str(row[indexes["confidence"]]).strip().lower() if "confidence" in indexes else "high"
