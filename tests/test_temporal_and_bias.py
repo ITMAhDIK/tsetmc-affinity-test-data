@@ -20,8 +20,10 @@ def test_instrument_pair_order_does_not_change_edge_identity():
     assert (e1.instrument_a, e1.instrument_b, e1.raw_score) == (e2.instrument_a, e2.instrument_b, e2.raw_score)
 
 
-def test_same_investor_repeated_snapshots_are_not_independent_investors():
+def test_same_investor_repeated_snapshots_count_once_but_track_persistence():
     rows = [Observation("H1", "A", date(2026, 1, 1)), Observation("H1", "B", date(2026, 1, 1)),
             Observation("H1", "A", date(2026, 1, 2)), Observation("H1", "B", date(2026, 1, 2))]
     edge = build_network(rows, 0)[0]
-    assert len({w.investor_id for w in edge.witnesses}) == 1
+    assert len(edge.witnesses) == 1
+    assert edge.witnesses[0].overlap_count == 2
+    assert edge.raw_score == 1

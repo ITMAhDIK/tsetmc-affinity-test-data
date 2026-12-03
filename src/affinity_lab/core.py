@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
-from itertools import combinations
 from math import exp
 from typing import Iterable
 
@@ -22,9 +21,10 @@ class Observation:
 class Witness:
     investor_id: str
     first_date: date
-    second_date: date
+    last_date: date
     confidence: str
     id_scheme: str = "unknown"
+    overlap_count: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,19 +51,13 @@ def _canonical_pair(a: str, b: str) -> tuple[str, str]:
     return tuple(sorted((a, b)))
 
 
-def build_network(
-    observations: Iterable[Observation],
-    window_days: int = 0,
-    *,
-    medium_weight: float = 0.5,
-    scale: float = 3.0,
-) -> list[Edge]:
-    """Build co-holding edges from dated ownership observations.
+def build_network(observations: Iterable[Observation], window_days: int = 0, *,
+                  medium_weight: float = 0.5, scale: float = 3.0) -> list[Edge]:
+    """Build co-holding edges; each composite investor identity votes once per pair.
 
-    Investor identity is the composite (id_scheme, investor_id), never the raw
-    shareholder ID alone. This prevents unrelated ID namespaces from merging.
-    This measures co-holding evidence only; it does NOT infer trades,
-    coordination, beneficial ownership, or causal relationships.
+    Repeated overlapping snapshots increase temporal persistence metadata, not
+    the independent-holder score. This is co-holding evidence, not proof of
+    trading coordination, common beneficial ownership, or causality.
     """
     if window_days < 0:
         raise ValueError("window_days must be non-negative")
@@ -77,9 +71,8 @@ def build_network(
         scheme = row.id_scheme.strip() or "unknown"
         by_investor[(scheme, row.investor_id)].append(row)
 
-    evidence: dict[tuple[str, str], dict[tuple[str, str, date, date], Witness]] = defaultdict(dict)
+    evidence: dict[tuple[str, str], dict[tuple[str, str], dict]] = defaultdict(dict)
     for (scheme, investor_id), rows in by_investor.items():
-        # Keep the strongest row when repeated imports disagree on confidence.
         unique: dict[tuple[str, date], Observation] = {}
         for row in rows:
             key = (row.instrument_id, row.observed_on)
@@ -87,28 +80,40 @@ def build_network(
             if previous is None or (row.confidence == "high" and previous.confidence != "high"):
                 unique[key] = row
         rows = sorted(unique.values(), key=lambda r: (r.observed_on, r.instrument_id))
-        for left, right in combinations(rows, 2):
-            if left.instrument_id == right.instrument_id:
-                continue
-            delta = abs((right.observed_on - left.observed_on).days)
-            if delta > window_days:
-                continue
-            a, b = _canonical_pair(left.instrument_id, right.instrument_id)
-            d1, d2 = sorted((left.observed_on, right.observed_on))
-            confidence = "medium" if "medium" in (left.confidence, right.confidence) else "high"
-            key = (scheme, investor_id, d1, d2)
-            evidence[(a, b)].setdefault(key, Witness(investor_id, d1, d2, confidence, scheme))
 
-    edges: list[Edge] = []
-    for (a, b), witness_map in sorted(evidence.items()):
-        witnesses = tuple(sorted(witness_map.values(), key=lambda w: (w.id_scheme, w.investor_id, w.first_date, w.second_date)))
+        # Sliding window avoids scanning every historical pair for long series.
+        for i, left in enumerate(rows):
+            j = i + 1
+            while j < len(rows) and (rows[j].observed_on - left.observed_on).days <= window_days:
+                right = rows[j]
+                j += 1
+                if left.instrument_id == right.instrument_id:
+                    continue
+                a, b = _canonical_pair(left.instrument_id, right.instrument_id)
+                first, second = sorted((left.observed_on, right.observed_on))
+                confidence = "medium" if "medium" in (left.confidence, right.confidence) else "high"
+                identity = (scheme, investor_id)
+                acc = evidence[(a, b)].setdefault(identity, {"dates": set(), "confidence": "high"})
+                acc["dates"].add((first, second))
+                if confidence == "medium":
+                    acc["confidence"] = "medium"
+
+    edges = []
+    for (a, b), identity_map in sorted(evidence.items()):
+        witnesses = []
+        for (scheme, investor_id), acc in identity_map.items():
+            date_pairs = acc["dates"]
+            all_dates = [d for pair in date_pairs for d in pair]
+            witnesses.append(Witness(investor_id, min(all_dates), max(all_dates),
+                                     acc["confidence"], scheme, len(date_pairs)))
+        witnesses = tuple(sorted(witnesses, key=lambda w: (w.id_scheme, w.investor_id)))
         raw = sum(1.0 if w.confidence == "high" else medium_weight for w in witnesses)
         edges.append(Edge(a, b, witnesses, raw, score_0_100(raw, scale)))
     return edges
 
 
 def robustness_summary(edge: Edge, medium_weight: float = 0.5, scale: float = 3.0) -> dict[str, float | int]:
-    """Leave-one-largest-witness-out and medium-confidence sensitivity."""
+    """Leave-one-independent-investor-out and medium-confidence sensitivity."""
     weights = [1.0 if w.confidence == "high" else medium_weight for w in edge.witnesses]
     raw_without_largest = max(0.0, sum(weights) - (max(weights) if weights else 0.0))
     high_only = float(sum(1 for w in edge.witnesses if w.confidence == "high"))
@@ -116,6 +121,7 @@ def robustness_summary(edge: Edge, medium_weight: float = 0.5, scale: float = 3.
         "witness_count": len(edge.witnesses),
         "raw_score": edge.raw_score,
         "score_0_100": edge.display_score,
+        "total_overlap_observations": sum(w.overlap_count for w in edge.witnesses),
         "raw_without_largest_witness": raw_without_largest,
         "score_without_largest_witness": score_0_100(raw_without_largest, scale),
         "high_confidence_only_raw": high_only,
@@ -123,11 +129,18 @@ def robustness_summary(edge: Edge, medium_weight: float = 0.5, scale: float = 3.
     }
 
 
-def deduplicate_mirrored_evidence(rows: Iterable[tuple[str, str, str, date, date]]) -> set[tuple[str, str, str, date, date]]:
-    """Deduplicate A-B/B-A mirrors while retaining investor and date evidence."""
+def deduplicate_mirrored_evidence(rows: Iterable[tuple]) -> set[tuple]:
+    """Deduplicate A-B/B-A mirrors; accept legacy 5-tuples or scheme-aware 6-tuples."""
     result = set()
-    for investor, a, b, d1, d2 in rows:
+    for row in rows:
+        if len(row) == 5:
+            investor, a, b, d1, d2 = row
+            scheme = "unknown"
+        elif len(row) == 6:
+            scheme, investor, a, b, d1, d2 = row
+        else:
+            raise ValueError("evidence rows must contain 5 or 6 fields")
         left, right = _canonical_pair(a, b)
         first, second = sorted((d1, d2))
-        result.add((investor, left, right, first, second))
+        result.add((scheme, investor, left, right, first, second))
     return result
