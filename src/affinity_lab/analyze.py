@@ -9,7 +9,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from .core import build_network, score_0_100
-from .ingest import load_observations, normalize_header
+from .ingest import load_observations, load_legal_name_observations, normalize_header
 
 
 def percentile(values: list[float], q: float) -> float:
@@ -92,71 +92,115 @@ def _edge_record(edge, scale: float, classification: dict[str, dict]) -> dict:
     }
 
 
+def _summarize_edges(edges, scale, classification, top_n):
+    records = [_edge_record(edge, scale, classification) for edge in edges]
+    records.sort(key=lambda x: (x["raw_score"], x["temporal_overlap_days"], x["instrument_a"], x["instrument_b"]), reverse=True)
+    same_family = [x for x in records if x["possible_same_instrument_family"]]
+    cross_family = [x for x in records if not x["possible_same_instrument_family"]]
+    return {
+        "candidate_pair_count": len(records),
+        "possible_same_family_pair_count": len(same_family),
+        "cross_family_pair_count": len(cross_family),
+        "unclassified_pair_count": sum(not x["classification_a"] or not x["classification_b"] for x in records),
+        "top_pairs": records[:top_n],
+        "top_cross_family_pairs": cross_family[:top_n],
+        "top_possible_same_family_pairs": same_family[:top_n],
+    }
+
+
 def analyze(root: Path, windows: list[int], top_n: int = 100) -> dict:
     paths = sorted(p for p in root.glob("*.xlsx")
                    if not p.name.startswith("~$") and p.name != "instrument_classification.xlsx")
     observations = load_observations(paths)
+    legal_observations = load_legal_name_observations(paths)
     distinct_identities = {(o.id_scheme, o.investor_id) for o in observations}
+    distinct_legal_names = {o.investor_id for o in legal_observations}
     instruments = {o.instrument_id for o in observations}
     classification = load_classification(root)
 
-    networks = {}
-    all_raw_scores = []
+    stable_networks, legal_networks = {}, {}
+    stable_scores, legal_scores = [], []
     for window in windows:
-        edges = build_network(observations, window_days=window)
-        networks[window] = edges
-        all_raw_scores.extend(edge.raw_score for edge in edges)
+        stable_edges = build_network(observations, window_days=window)
+        legal_edges = build_network(legal_observations, window_days=window)
+        stable_networks[window] = stable_edges
+        legal_networks[window] = legal_edges
+        stable_scores.extend(edge.raw_score for edge in stable_edges)
+        legal_scores.extend(edge.raw_score for edge in legal_edges)
 
-    p90 = percentile(all_raw_scores, 0.90)
-    scale = max(3.0, p90 / math.log(10)) if p90 else 3.0
+    stable_p90 = percentile(stable_scores, 0.90)
+    stable_scale = max(3.0, stable_p90 / math.log(10)) if stable_p90 else 3.0
+    legal_p90 = percentile(legal_scores, 0.90)
+    legal_scale = max(3.0, legal_p90 / math.log(10)) if legal_p90 else 3.0
 
     window_results = []
-    for window, edges in networks.items():
-        raw = [edge.raw_score for edge in edges]
-        records = [_edge_record(edge, scale, classification) for edge in edges]
-        records.sort(key=lambda x: (x["raw_score"], x["temporal_overlap_days"], x["instrument_a"], x["instrument_b"]), reverse=True)
-        same_family = [x for x in records if x["possible_same_instrument_family"]]
-        cross_family = [x for x in records if not x["possible_same_instrument_family"]]
+    for window in windows:
+        stable_edges = stable_networks[window]
+        legal_edges = legal_networks[window]
+        stable_raw = [edge.raw_score for edge in stable_edges]
+        legal_raw = [edge.raw_score for edge in legal_edges]
+        stable_summary = _summarize_edges(stable_edges, stable_scale, classification, top_n)
+        legal_summary = _summarize_edges(legal_edges, legal_scale, classification, top_n)
         window_results.append({
             "window_days": window,
-            "candidate_pair_count": len(edges),
-            "possible_same_family_pair_count": len(same_family),
-            "cross_family_pair_count": len(cross_family),
-            "unclassified_pair_count": sum(not x["classification_a"] or not x["classification_b"] for x in records),
-            "raw_score_distribution": {
-                "min": min(raw) if raw else 0,
-                "p50": percentile(raw, 0.50),
-                "p75": percentile(raw, 0.75),
-                "p90": percentile(raw, 0.90),
-                "p95": percentile(raw, 0.95),
-                "p99": percentile(raw, 0.99),
-                "max": max(raw) if raw else 0,
+            "verified_share_id_network": {
+                **stable_summary,
+                "raw_score_distribution": {
+                    "min": min(stable_raw) if stable_raw else 0,
+                    "p50": percentile(stable_raw, 0.50),
+                    "p75": percentile(stable_raw, 0.75),
+                    "p90": percentile(stable_raw, 0.90),
+                    "p95": percentile(stable_raw, 0.95),
+                    "p99": percentile(stable_raw, 0.99),
+                    "max": max(stable_raw) if stable_raw else 0,
+                },
             },
-            "top_pairs": records[:top_n],
-            "top_cross_family_pairs": cross_family[:top_n],
-            "top_possible_same_family_pairs": same_family[:top_n],
+            "exact_legal_name_candidates": {
+                **legal_summary,
+                "raw_score_distribution": {
+                    "min": min(legal_raw) if legal_raw else 0,
+                    "p50": percentile(legal_raw, 0.50),
+                    "p75": percentile(legal_raw, 0.75),
+                    "p90": percentile(legal_raw, 0.90),
+                    "p95": percentile(legal_raw, 0.95),
+                    "p99": percentile(legal_raw, 0.99),
+                    "max": max(legal_raw) if legal_raw else 0,
+                },
+            },
         })
 
     return {
         "source_workbook_count": len(paths),
         "eligible_observation_count": len(observations),
         "distinct_composite_identities": len(distinct_identities),
+        "eligible_legal_name_observation_count": len(legal_observations),
+        "distinct_exact_legal_names": len(distinct_legal_names),
         "distinct_instrument_count": len(instruments),
         "classified_instrument_count": len(classification),
         "allowed_id_schemes": ["share_id"],
         "score_calibration": {
-            "method": "100 * (1 - exp(-raw_score / scale))",
-            "scale": scale,
-            "pooled_raw_score_p90": p90,
-            "floor_scale": 3.0,
-            "interpretation": "Display normalization only; not a probability or causal measure.",
+            "verified_share_id": {
+                "method": "100 * (1 - exp(-raw_score / scale))",
+                "scale": stable_scale,
+                "pooled_raw_score_p90": stable_p90,
+                "floor_scale": 3.0,
+                "interpretation": "Display normalization only; not a probability or causal measure.",
+            },
+            "exact_legal_name_candidates": {
+                "method": "100 * (1 - exp(-raw_score / scale))",
+                "scale": legal_scale,
+                "pooled_raw_score_p90": legal_p90,
+                "floor_scale": 3.0,
+                "interpretation": "Unverified candidate evidence; not a confirmed identity or probability.",
+            },
         },
         "methodology": [
             "Only holdings_history rows with data_availability_status=observed and shares>0 are eligible.",
-            "Only share_id is used for cross-instrument matching; unlinked ondate_share_id records are excluded.",
+            "Only share_id is used for verified cross-instrument ID matching; unlinked ondate_share_id records are excluded.",
             "Identity key is (id_scheme, shareholder_id).",
             "Each independent identity contributes at most one vote per instrument pair.",
             "Repeated overlapping observations are reported as persistence, not additional independent holders.",
+            "Exact legal-name matches are a separate medium-confidence candidate layer and are never merged into verified IDs.",
             "Possible same-family pairs are flagged using symbol roots, ISIN, and exact instrument titles; this is a screening heuristic, not a legal issuer mapping.",
             "Only TSETMC-published major holders are covered; this is not the complete shareholder register.",
         ],
@@ -183,13 +227,17 @@ def main() -> None:
         "source_workbook_count": report["source_workbook_count"],
         "eligible_observation_count": report["eligible_observation_count"],
         "distinct_composite_identities": report["distinct_composite_identities"],
+        "eligible_legal_name_observation_count": report["eligible_legal_name_observation_count"],
+        "distinct_exact_legal_names": report["distinct_exact_legal_names"],
         "distinct_instrument_count": report["distinct_instrument_count"],
         "classified_instrument_count": report["classified_instrument_count"],
-        "score_calibration": report["score_calibration"],
-        "windows": [{"window_days": x["window_days"], "candidate_pair_count": x["candidate_pair_count"],
-                     "possible_same_family_pair_count": x["possible_same_family_pair_count"],
-                     "cross_family_pair_count": x["cross_family_pair_count"],
-                     "raw_score_distribution": x["raw_score_distribution"]} for x in report["windows"]],
+        "windows": [{
+            "window_days": x["window_days"],
+            "verified_share_id_pairs": x["verified_share_id_network"]["candidate_pair_count"],
+            "verified_cross_family_pairs": x["verified_share_id_network"]["cross_family_pair_count"],
+            "exact_legal_name_pairs": x["exact_legal_name_candidates"]["candidate_pair_count"],
+            "legal_name_cross_family_pairs": x["exact_legal_name_candidates"]["cross_family_pair_count"],
+        } for x in report["windows"]],
     }, ensure_ascii=False, indent=2))
 
 

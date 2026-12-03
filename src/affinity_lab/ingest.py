@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Iterator
+import unicodedata
 
 from openpyxl import load_workbook
 
@@ -189,3 +190,93 @@ def load_observations(paths: list[Path], *, allowed_id_schemes: set[str] | None 
     from .core import Observation
 
     return [Observation(**row) for row in iter_observations(paths, allowed_id_schemes=allowed_id_schemes)]
+
+
+
+def normalize_legal_name(value: object) -> str:
+    """Conservative Persian/Arabic normalization for exact legal-name candidates."""
+    raw = unicodedata.normalize("NFKC", str(value or "")).strip()
+    raw = raw.translate(str.maketrans({
+        "ك": "ک", "ي": "ی", "ى": "ی", "أ": "ا", "إ": "ا", "آ": "ا",
+        "ة": "ه", "ؤ": "و", "ئ": "ی", "ـ": "",
+    }))
+    chars = []
+    for char in raw:
+        if unicodedata.category(char).startswith("M"):
+            continue
+        category = unicodedata.category(char)
+        chars.append(" " if category.startswith(("P", "S", "Z")) else char)
+    normalized = " ".join("".join(chars).casefold().split())
+    placeholders = {"شخص حقیقی", "شخص حقوقی", "نامشخص", "ناشناس", "unknown", "null", "-"}
+    return "" if normalized in placeholders else normalized
+
+
+def iter_legal_name_observations(paths: list[Path]) -> Iterator[dict]:
+    """Generate unverified exact legal-name co-holding candidates, separate from ID links."""
+    from .core import Observation
+
+    for path in paths:
+        wb = load_workbook(path, read_only=True, data_only=True)
+        for ws in wb.worksheets:
+            if ws.title != "holdings_history":
+                continue
+            rows = ws.iter_rows(values_only=True)
+            header = None
+            for row in rows:
+                if any(v is not None for v in row):
+                    header = [str(v).strip() if v is not None else "" for v in row]
+                    break
+            if not header:
+                continue
+            indexes = {normalize_header(h): i for i, h in enumerate(header) if h}
+            required = {"symbol", "shareholder_name", "shareholder_type"}
+            if not required.issubset(indexes):
+                continue
+            date_index = indexes.get("date_gregorian", indexes.get("date"))
+            if date_index is None:
+                continue
+            shares_index = indexes.get("shares")
+            availability_index = indexes.get("data_availability_status")
+            for row in rows:
+                if len(row) <= max(indexes.values()):
+                    continue
+                if availability_index is not None:
+                    availability = str(row[availability_index] or "").strip().lower()
+                    if availability != "observed":
+                        continue
+                if shares_index is not None:
+                    raw_shares = row[shares_index] if shares_index < len(row) else None
+                    try:
+                        if raw_shares is None or float(str(raw_shares).replace(",", "").strip()) <= 0:
+                            continue
+                    except ValueError:
+                        continue
+                holder_type = str(row[indexes["shareholder_type"]] or "").strip().lower()
+                if holder_type != "legal":
+                    continue
+                name = normalize_legal_name(row[indexes["shareholder_name"]])
+                if len(name) < 5:
+                    continue
+                observed = parse_observed_date(row[date_index] if date_index < len(row) else None)
+                if observed is None:
+                    continue
+                symbol = str(row[indexes["symbol"]] or "").strip()
+                if not symbol:
+                    continue
+                yield {
+                    "investor_id": name,
+                    "instrument_id": symbol,
+                    "observed_on": observed,
+                    "confidence": "medium",
+                    "source": path.name,
+                    "id_scheme": "legal_name_exact",
+                    "identity_status": "exact_name_candidate",
+                }
+        wb.close()
+
+
+def load_legal_name_observations(paths: list[Path]):
+    """Materialize exact legal-name candidates as typed observations."""
+    from .core import Observation
+
+    return [Observation(**row) for row in iter_legal_name_observations(paths)]
