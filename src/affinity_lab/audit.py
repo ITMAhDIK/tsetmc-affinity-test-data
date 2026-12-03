@@ -31,14 +31,26 @@ def audit(root: Path) -> dict:
     holdings = {
         "rows": 0, "rows_missing_investor_id": 0, "rows_missing_date": 0,
         "rows_missing_id_scheme": 0, "rows_missing_shares": 0,
+        "rows_missing_market_value": 0, "rows_missing_ownership_percent_reported": 0,
+        "rows_missing_ownership_percent_calculated": 0, "rows_missing_date_gregorian": 0,
+        "rows_nonpositive_shares": 0, "rows_unparseable_shares": 0,
         "distinct_investor_keys": 0, "distinct_instruments": 0,
         "duplicate_natural_key_rows": 0,
-        "id_scheme_counts": {}, "date_examples": [],
+        "id_scheme_counts": {}, "identity_status_counts": {},
+        "entry_status_counts": {}, "data_availability_status_counts": {},
+        "valuation_status_counts": {}, "shareholder_type_counts": {},
+        "change_type_counts": {}, "date_examples": [], "date_gregorian_examples": [],
     }
     investor_keys = set()
     instruments = set()
     natural_keys = set()
     id_schemes = Counter()
+    identity_statuses = Counter()
+    entry_statuses = Counter()
+    availability_statuses = Counter()
+    valuation_statuses = Counter()
+    shareholder_types = Counter()
+    change_types = Counter()
     errors = []
 
     for path in files:
@@ -70,6 +82,9 @@ def audit(root: Path) -> dict:
                             scheme = str(val("id_scheme") or "").strip()
                             symbol = str(val("instrument_id") or "").strip() or path.stem
                             shares = val("shares")
+                            def direct(field):
+                                i = next((i for i, h in enumerate(headers) if normalize_header(h) == field), None)
+                                return row[i] if i is not None and i < len(row) else None
                             if not investor:
                                 holdings["rows_missing_investor_id"] += 1
                             else:
@@ -78,12 +93,40 @@ def audit(root: Path) -> dict:
                                 holdings["rows_missing_date"] += 1
                             elif len(holdings["date_examples"]) < 20:
                                 holdings["date_examples"].append(str(observed))
+                            gregorian_date = direct("date_gregorian")
+                            if gregorian_date is None or str(gregorian_date).strip() == "":
+                                holdings["rows_missing_date_gregorian"] += 1
+                            elif len(holdings["date_gregorian_examples"]) < 20:
+                                holdings["date_gregorian_examples"].append(str(gregorian_date))
                             if not scheme:
                                 holdings["rows_missing_id_scheme"] += 1
                             else:
                                 id_schemes[scheme] += 1
                             if shares is None or str(shares).strip() == "":
                                 holdings["rows_missing_shares"] += 1
+                            else:
+                                try:
+                                    numeric_shares = float(str(shares).replace(",", "").strip())
+                                    if numeric_shares <= 0:
+                                        holdings["rows_nonpositive_shares"] += 1
+                                except ValueError:
+                                    holdings["rows_unparseable_shares"] += 1
+                            if direct("market_value") is None or str(direct("market_value")).strip() == "":
+                                holdings["rows_missing_market_value"] += 1
+                            if direct("ownership_percent_reported") is None or str(direct("ownership_percent_reported")).strip() == "":
+                                holdings["rows_missing_ownership_percent_reported"] += 1
+                            if direct("ownership_percent_calculated") is None or str(direct("ownership_percent_calculated")).strip() == "":
+                                holdings["rows_missing_ownership_percent_calculated"] += 1
+                            for field, counter in (
+                                ("identity_status", identity_statuses),
+                                ("entry_status", entry_statuses),
+                                ("data_availability_status", availability_statuses),
+                                ("valuation_status", valuation_statuses),
+                                ("shareholder_type", shareholder_types),
+                                ("change_type", change_types),
+                            ):
+                                value = direct(field)
+                                counter[str(value).strip() if value is not None and str(value).strip() else "MISSING"] += 1
                             if symbol:
                                 instruments.add(symbol)
                             if investor and observed is not None:
@@ -102,6 +145,12 @@ def audit(root: Path) -> dict:
     holdings["distinct_investor_keys"] = len(investor_keys)
     holdings["distinct_instruments"] = len(instruments)
     holdings["id_scheme_counts"] = dict(id_schemes)
+    holdings["identity_status_counts"] = dict(identity_statuses)
+    holdings["entry_status_counts"] = dict(entry_statuses)
+    holdings["data_availability_status_counts"] = dict(availability_statuses)
+    holdings["valuation_status_counts"] = dict(valuation_statuses)
+    holdings["shareholder_type_counts"] = dict(shareholder_types)
+    holdings["change_type_counts"] = dict(change_types)
     return {
         "root": str(root),
         "xlsx_count": len(files),
