@@ -68,6 +68,30 @@ def test_invalid_parameters_and_same_instrument_pairs_are_rejected_or_ignored():
     assert build_network([obs("H1", "A", 0), obs("H1", "A", 0)]) == []
 
 
+def test_raw_shareholder_ids_from_different_schemes_are_distinct_people():
+    rows = [
+        Observation("42", "A", date(2026, 1, 1), id_scheme="holder_id"),
+        Observation("42", "B", date(2026, 1, 1), id_scheme="holder_id"),
+        Observation("42", "A", date(2026, 1, 1), id_scheme="share_id"),
+        Observation("42", "B", date(2026, 1, 1), id_scheme="share_id"),
+    ]
+    edge = build_network(rows)[0]
+    assert len(edge.witnesses) == 2
+    assert {w.id_scheme for w in edge.witnesses} == {"holder_id", "share_id"}
+    assert edge.raw_score == 2
+
+
+def test_duplicate_observation_keeps_highest_confidence():
+    rows = [
+        obs("H1", "A", 0, "medium"),
+        obs("H1", "A", 0, "high"),
+        obs("H1", "B", 0, "high"),
+    ]
+    edge = build_network(rows)[0]
+    assert edge.raw_score == 1
+    assert edge.witnesses[0].confidence == "high"
+
+
 def test_leave_one_largest_witness_out_is_not_stronger():
     edge = build_network([obs("H1", "A", 0), obs("H1", "B", 0),
                           obs("H2", "A", 0), obs("H2", "B", 0),

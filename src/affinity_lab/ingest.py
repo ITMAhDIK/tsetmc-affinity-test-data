@@ -112,7 +112,8 @@ def iter_observations(paths: list[Path], *, column_map: dict[str, str] | None = 
                     continue
                 instrument = str(row[indexes["instrument_id"]]).strip() if "instrument_id" in indexes else path.stem
                 confidence = str(row[indexes["confidence"]]).strip().lower() if "confidence" in indexes else "high"
+                scheme = str(row[indexes["id_scheme"]]).strip() if "id_scheme" in indexes else "unknown"
                 yield {"investor_id": investor, "instrument_id": instrument, "observed_on": observed,
                        "confidence": confidence if confidence in {"high", "medium"} else "medium",
-                       "source": path.name}
+                       "id_scheme": scheme or "unknown", "source": path.name}
         wb.close()
