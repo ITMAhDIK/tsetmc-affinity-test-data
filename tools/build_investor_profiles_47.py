@@ -12,7 +12,7 @@ from affinity_lab.analyze import load_classification, build_family_map
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "output"
-THRESHOLD = 1.0
+THRESHOLD = 1.0  # User-requested open-position threshold
 LEADER_WINDOW_DAYS = 30
 
 
