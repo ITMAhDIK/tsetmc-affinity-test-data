@@ -42,6 +42,10 @@ def main():
         url = "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/" + REF + "/instrument_classification.xlsx"
         download(url, ROOT / "instrument_classification.xlsx")
         print("Downloaded instrument_classification.xlsx as auxiliary reference")
+    # Official sector registry used by Tloomberg; no sector names are inferred from symbols.
+    sector_url = "https://raw.githubusercontent.com/ITMAhDIK/tsetmc_site/main/data/instrument_sectors.json"
+    download(sector_url, ROOT / "instrument_sectors.json")
+    print("Downloaded Tloomberg official instrument-sector registry")
     print(f"SELECTED_WORKBOOKS={len(selected)}")
 
 if __name__ == "__main__":
