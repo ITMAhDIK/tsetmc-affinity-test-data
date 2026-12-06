@@ -137,6 +137,8 @@ def main():
                 "distinct_composite_identities": analysis_report["distinct_composite_identities"],
                 "distinct_instrument_count": analysis_report["distinct_instrument_count"],
                 "distinct_instrument_family_count": analysis_report["distinct_instrument_family_count"],
+                "legal_name_candidate_pair_count": analysis_report["exact_legal_name_same_day_candidates"]["candidate_pair_count"],
+                "legal_name_validation_tiers": analysis_report["legal_name_candidate_validation"]["validation_tier_counts"],
                 "windows": [{"window_days": w["window_days"], "candidate_pairs": w["verified_share_id_network"]["candidate_pair_count"],
                              "cross_family_pairs": w["verified_share_id_network"]["cross_family_pair_count"]} for w in analysis_report["windows"]],
             },
