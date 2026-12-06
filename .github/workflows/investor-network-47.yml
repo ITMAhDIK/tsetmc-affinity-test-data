@@ -6,13 +6,15 @@ on:
       - analysis/investor-network-47-workbooks
     paths:
       - "tools/run_selected_47.py"
+      - "tools/build_investor_profiles_47.py"
+      - "tools/download_selected_47.py"
       - ".github/workflows/investor-network-47.yml"
       - "src/affinity_lab/**"
       - "pyproject.toml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   selected-47-analysis:
@@ -40,8 +42,19 @@ jobs:
         run: pytest -q tests/test_network_core.py tests/test_temporal_and_bias.py tests/test_ingest.py tests/test_analyze.py
       - name: Download exactly the 47 smallest instrument-history workbooks
         run: python tools/download_selected_47.py
-      - name: Build visual report from the selected 47 workbooks
+      - name: Build existing co-holding research report
         run: python tools/run_selected_47.py
+      - name: Build investor profiles, 1% positions, sector interests and cautious leader evidence
+        run: python tools/build_investor_profiles_47.py
+      - name: Publish compact 47-workbook data file on this analysis branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add output/investor_network_47_data.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish selected-47 investor network data"
+            git push
+          fi
       - name: Upload interactive graph and machine-readable reports
         uses: actions/upload-artifact@v4
         with:
@@ -52,5 +65,6 @@ jobs:
             output/network_analysis_47.json
             output/dataset_audit_47.json
             output/run_report_47.json
+            output/investor_network_47_data.json
           if-no-files-found: error
           retention-days: 30
